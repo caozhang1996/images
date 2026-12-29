@@ -41,9 +41,63 @@ images/                              ← 仓库根目录（仓库名就叫 image
 |---|---|---|
 | `images/ubuntu2404/**` | build-ubuntu2404 | `ghcr.io/caozhang1996/ubuntu2404:latest` + `:<commit sha>` |
 | `images/crosscompile/**` | build-crosscompile | `ghcr.io/caozhang1996/crosscompile:latest` + `:<commit sha>` |
+| 推送 `v*` 标签（如 `v0.1.0`） | 只有 build-crosscompile | `ghcr.io/caozhang1996/crosscompile:v0.1.0` + `:latest` + `:<commit sha>` |
 
 没改的那个目录不会触发对应的 workflow，所以不会重建、不会产生新版本。
 两个镜像在 GHCR 上是两个独立的包（Package），各自有独立的 `latest` 和版本历史。
+
+> 注意：`images/crosscompile/Dockerfile` 的 `FROM` 是
+> `ghcr.io/caozhang1996/ubuntu2404:latest`，所以构建 crosscompile 前
+> ubuntu2404 必须已经成功推送到 GHCR。
+
+## 版本 tag 工作流（例如 v0.1.0）
+
+`build-crosscompile.yml` 监听了 `tags: ['v*']`，而 `build-ubuntu2404.yml`
+只监听 `branches: [main]`、没有 `tags`。所以给 crosscompile 打版本标签时：
+
+```bash
+# 1. 切开发分支，修改代码
+git checkout -b feat/v0.1.0
+# ... 修改 images/crosscompile/Dockerfile ...
+git add .
+git commit -m "Add OpenCV and Eigen to /opt/3rdparty"
+git push origin feat/v0.1.0          # 推分支不会触发任何构建（branches 只写了 main）
+
+# 2. 在 GitHub 网页上：仓库 -> Releases/Tags -> Create a new tag
+#    输入 v0.1.0，Target 选 feat/v0.1.0 的最新 commit
+```
+
+创建 tag 后：
+- `build-crosscompile.yml` 被触发（GitHub 对 tag 推送不做 paths 过滤），
+  构建并推送 `crosscompile:v0.1.0`（同时有 `:latest` 和 `:<完整commit sha>`）
+- `build-ubuntu2404.yml` 不会被触发，不会重新构建 ubuntu2404
+
+如果想验证/使用指定版本：
+
+```bash
+docker pull ghcr.io/caozhang1996/crosscompile:v0.1.0
+```
+
+> 如果不想让打 tag 时顺便移动 `latest`，把 `build-crosscompile.yml` 里
+> metadata-action 的 `type=raw,value=latest` 那一行删掉即可。
+
+## crosscompile 镜像里有什么
+
+- Ubuntu 24.04 基础环境（来自 ubuntu2404 镜像）
+- ARM64 交叉编译工具链（`aarch64-linux-gnu-gcc/g++`、cmake、make、ninja 等）
+- OpenCV 4.10.0 和 Eigen 3.4.0，从源码编译并在构建时直接安装到 `/opt/3rdparty`：
+  - `/opt/3rdparty/include/opencv4`、`/opt/3rdparty/include/eigen3`
+  - `/opt/3rdparty/lib/libopencv_*.so`
+  - `/opt/3rdparty/lib/cmake/opencv4`、`/opt/3rdparty/share/eigen3/cmake`
+  - `/opt/3rdparty/lib/pkgconfig/opencv4.pc`
+  - 已设置 `CMAKE_PREFIX_PATH=/opt/3rdparty`、`PKG_CONFIG_PATH=/opt/3rdparty/lib/pkgconfig`、
+    `LD_LIBRARY_PATH=/opt/3rdparty/lib`，所以 `find_package(OpenCV)` /
+    `find_package(Eigen3)` / `pkg-config opencv4` 无需额外路径参数即可找到。
+
+编译时可直接用 `-DCMAKE_PREFIX_PATH=/opt/3rdparty` 或
+`-I/opt/3rdparty/include/opencv4 -I/opt/3rdparty/include/eigen3 -L/opt/3rdparty/lib` 引用这些库。
+OpenCV 只编译了 `core,imgproc,imgcodecs,calib3d,features2d,flann` 模块，
+需要其它模块时改 `BUILD_LIST`。
 
 ## 首次使用要做的 3 件事
 

@@ -1,0 +1,77 @@
+# 这个 workflow 只负责构建并推送 ubuntu2404 镜像。
+# 小白阅读顺序：先看每个 step 的注释，再看顶部 on 里的触发条件。
+name: Build ubuntu2404
+
+# on：什么时候自动运行这个 workflow。
+on:
+  push:
+    branches: [main]          # 只有推送到 main 分支才触发（如果你仓库默认分支叫 master 改成 master）
+    paths:
+      # 只有下面这些文件发生变化时才触发：
+      # 1) ubuntu2404 自己的目录（Dockerfile 或里面任何文件）变了
+      - "images/ubuntu2404/**"
+      # 2) 本 workflow 文件本身变了
+      - ".github/workflows/build-ubuntu2404.yml"
+      # 改了 images/crosscompile/** 不会触发这里 —— 这就是"另一个没更新"时不会重复构建的原因
+  workflow_dispatch: {}       # 允许在 GitHub 网页 Actions 页面手动点按钮运行
+
+# 给 GITHUB_TOKEN 的权限：推送镜像到 GHCR 必须有 packages: write
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    # runs-on：用 GitHub 免费提供的 Ubuntu 虚拟机来跑构建
+    runs-on: ubuntu-latest
+
+    steps:
+      # 1. 把仓库代码拉到 runner 上，后面 build 才能读到 Dockerfile
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # 2. 安装 QEMU 和 Buildx。
+      #    构建 ... 因为目标可能是 arm64（Thor/Jetson），而 runner 本身是 x86_64，
+      #    在 x86 上仿 ARM 执行安装命令需要 QEMU；只构建 amd64 的话这一步可以不要但加上无害。
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      # 3. 启用 BuildKit / Buildx，支持多架构构建和 GHA 缓存
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # 4. 登录 ghcr.io。
+      #    GITHUB_TOKEN 是 Actions 自动注入的临时令牌，不需要你在仓库里配置密码；
+      #    前提是上面 permissions 里给了 packages: write。
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # 5. 构建并推送镜像。
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          # context：构建上下文目录，也就是 Dockerfile 所在目录
+          context: images/ubuntu2404
+          # 同时构建 x86_64 和 ARM64 两种架构的镜像。
+          # 如果确定只需要 ARM64，可以删掉 linux/amd64 加快构建。
+          platforms: linux/amd64,linux/arm64
+          # push: true 表示构建完直接推到 registry，而不是只存在本地
+          push: true
+          # tags：推送后的镜像地址列表。
+          # 规则：ghcr.io/<所有者>/<镜像名>:<tag>
+          # 注意：镜像名（这里是 ubuntu2404）必须全小写。
+          # 这里打两个 tag：
+          #   latest      - 每次都指向本次最新构建
+          #   <commit sha> - 每次 commit 唯一，方便以后追查/回滚
+          # 这个镜像自己的 tag 只由它自己的 workflow 更新，不会影响 crosscompile。
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/ubuntu2404:latest
+            ghcr.io/${{ github.repository_owner }}/ubuntu2404:${{ github.sha }}
+          # 缓存：把构建层存到 GitHub Actions 缓存里。
+          # 下次即使触发构建，没变的层也能直接复用，速度会快很多。
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

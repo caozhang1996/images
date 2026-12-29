@@ -1,15 +1,24 @@
 # 这个 workflow 只负责构建并推送 crosscompile 镜像。
-# 结构和 build-ubuntu2404.yml 完全一样，只是触发路径、context 和镜像名不同。
 name: Build crosscompile
 
+# on：什么时候自动运行这个 workflow。
 on:
   push:
+    # 情况 1：往 main 分支推送，且改的是 crosscompile 相关文件才构建
     branches: [main]
+    # 情况 2：推送版本 tag（例如 feat/v0.1.0 分支上打 tag v0.1.0）时构建。
+    # 重要规则：GitHub 对 tag 推送不会执行 paths 过滤（paths 只对分支推送生效），
+    # 所以推 v0.1.0 tag 时一定会触发本 workflow。
+    # 而 build-ubuntu2404.yml 只监听了 branches: [main]，没有 tags，
+    # 所以打 tag 不会触发 ubuntu2404 的构建 —— 正好满足"只更新 crosscompile"的需求。
+    tags:
+      - "v*"
+    # 注意：paths 只对上面的 branches 生效，对 tags 不生效
     paths:
-      # 只监听 crosscompile 自己的目录和工作流文件
+      # 监听 crosscompile 自己的目录和工作流文件
       - "images/crosscompile/**"
       - ".github/workflows/build-crosscompile.yml"
-  workflow_dispatch: {}
+  workflow_dispatch: {}   # 允许在 GitHub Actions 网页上手动点按钮运行
 
 permissions:
   contents: read
@@ -37,16 +46,31 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # 根据触发方式自动生成镜像 tag：
+      #   - type=raw,value=latest       每次都额外打一个 latest
+      #   - type=ref,event=tag          推送 tag v0.1.0 时，生成 tag v0.1.0
+      #                                 （推送普通分支时这条不产生任何 tag）
+      #   - type=sha,prefix=,format=long 生成完整 commit sha 作为 tag，方便追溯
+      # 效果示例：
+      #   推送 main 分支  -> latest, <完整commit sha>
+      #   推送 v0.1.0 tag -> latest, v0.1.0, <完整commit sha>
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/crosscompile
+          tags: |
+            type=raw,value=latest
+            type=ref,event=tag
+            type=sha,prefix=,format=long
+
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
           context: images/crosscompile
           platforms: linux/amd64,linux/arm64
           push: true
-          # 镜像名是 crosscompile，和 ubuntu2404 是两个独立的 GHCR 包，
-          # 各自有自己的 latest 和 commit sha，互不覆盖
-          tags: |
-            ghcr.io/${{ github.repository_owner }}/crosscompile:latest
-            ghcr.io/${{ github.repository_owner }}/crosscompile:${{ github.sha }}
+          # tags 由上面的 metadata-action 生成，格式是多行字符串
+          tags: ${{ steps.meta.outputs.tags }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

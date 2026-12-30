@@ -85,19 +85,26 @@ docker pull ghcr.io/caozhang1996/crosscompile:v0.1.0
 
 - Ubuntu 24.04 基础环境（来自 ubuntu2404 镜像）
 - ARM64 交叉编译工具链（`aarch64-linux-gnu-gcc/g++`、cmake、make、ninja 等）
-- OpenCV 4.10.0 和 Eigen 3.4.0，从源码编译并在构建时直接安装到 `/opt/3rdparty`：
-  - `/opt/3rdparty/include/opencv4`、`/opt/3rdparty/include/eigen3`
-  - `/opt/3rdparty/lib/libopencv_*.so`
-  - `/opt/3rdparty/lib/cmake/opencv4`、`/opt/3rdparty/share/eigen3/cmake`
-  - `/opt/3rdparty/lib/pkgconfig/opencv4.pc`
-  - 已设置 `CMAKE_PREFIX_PATH=/opt/3rdparty`、`PKG_CONFIG_PATH=/opt/3rdparty/lib/pkgconfig`、
-    `LD_LIBRARY_PATH=/opt/3rdparty/lib`，所以 `find_package(OpenCV)` /
-    `find_package(Eigen3)` / `pkg-config opencv4` 无需额外路径参数即可找到。
+- OpenCV 4.9.0（含 opencv_contrib）和 Eigen 3.3.7，从源码编译并安装到
+  `/opt/3rdparty` 下，目录结构与 `/opt/ubt_3rdparty` 一致：
+  - `/opt/3rdparty/OpenCV/include/opencv4`、`/opt/3rdparty/OpenCV/lib/libopencv_*.so`
+  - `/opt/3rdparty/OpenCV/lib/cmake/opencv4`、`/opt/3rdparty/OpenCV/share/opencv4`
+  - `/opt/3rdparty/Eigen3/include/eigen3`、`/opt/3rdparty/Eigen3/share/eigen3/cmake`
+  - 已设置 `CMAKE_PREFIX_PATH=/opt/3rdparty/OpenCV:/opt/3rdparty/Eigen3`、
+    `LD_LIBRARY_PATH=/opt/3rdparty/OpenCV/lib`，`find_package(OpenCV)` /
+    `find_package(Eigen3)` 即可找到。
+- OpenCV 编译的模块（`BUILD_LIST`）：主模块 `core,calib3d,features2d,flann,imgproc,
+  imgcodecs,videoio,highgui,objdetect,photo,stitching,video,dnn,ml`，contrib 模块
+  `aruco,bgsegm,bioinspired,ccalib,datasets,dnn_objdetect,dnn_superres,dpm,face,
+  freetype,fuzzy,hfs,img_hash,intensity_transform,line_descriptor,mcc,optflow,
+  phase_unwrapping,plot,quality,rapid,reg,rgbd,saliency,shape,stereo,structured_light,
+  superres,surface_matching,text,tracking,videostab,viz,wechat_qrcode,xfeatures2d,
+  ximgproc,xobjdetect,xphoto`。
+  参考环境 `/opt/ubt_3rdparty/OpenCV/lib` 里的 `libopencv_cuda*`（含 `cudev`）需要
+  CUDA Toolkit + GPU，本 Dockerfile 中 `-DWITH_CUDA=OFF` 未编译。
 
-编译时可直接用 `-DCMAKE_PREFIX_PATH=/opt/3rdparty` 或
-`-I/opt/3rdparty/include/opencv4 -I/opt/3rdparty/include/eigen3 -L/opt/3rdparty/lib` 引用这些库。
-OpenCV 只编译了 `core,imgproc,imgcodecs,calib3d,features2d,flann` 模块，
-需要其它模块时改 `BUILD_LIST`。
+编译时 `find_package(OpenCV)` / `find_package(Eigen3)` 会自动找到；
+也可以显式指定 `-DCMAKE_PREFIX_PATH=/opt/3rdparty/OpenCV:/opt/3rdparty/Eigen3`。
 
 ## 首次使用要做的 3 件事
 
